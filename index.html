@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>NBA Court ZIP Downloader</title>
+<body style="font:18px/1.6 system-ui;max-width:36em;margin:3em auto;padding:0 1em">
+<h1>NBA Court ZIP Downloader</h1>
+<ol>
+<li>Show your bookmarks bar (Ctrl+Shift+B, or Cmd+Shift+B on Mac).</li>
+<li>Drag this onto it: <a id="bm" style="font-weight:bold">Courts ZIP</a></li>
+<li>Open the <a href="https://basketballjerseyarchive.com/nba-courts-2026-27-l758/">2026-27 courts page</a>.</li>
+<li>Click the <b>Courts ZIP</b> bookmark and wait a few minutes.</li>
+</ol>
+<p>For personal use. Court designs belong to the NBA and its teams.</p>
+<script id="src" type="text/plain">
+(async () => {
+  const courts = new Map();
+  document.querySelectorAll('a[href*="/static/courts/"]').forEach(a =>
+    courts.set(a.href, a.querySelector('img')?.alt || a.title || a.textContent.trim()));
+  if (!courts.size) return alert('No courts found. Open the courts page first.');
+  const table = Array.from({length: 256}, (_, n) => {
+    for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+    return n >>> 0;
+  });
+  const crc = d => { let c = -1; for (const b of d) c = table[(c ^ b) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+  const le = (...f) => new Uint8Array(f.flatMap(([v, n]) => Array.from({length: n}, (_, i) => (v >>> 8 * i) & 255)));
+  const box = document.body.appendChild(document.createElement('div'));
+  box.style.cssText = 'position:fixed;top:10px;right:10px;z-index:2147483647;background:#000;color:#fff;padding:12px';
+  const parts = [], dir = [], used = new Set(), failed = [];
+  let offset = 0, i = 0;
+  for (const [url, label] of courts) {
+    box.textContent = `Court ${++i} of ${courts.size}`;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(res.status);
+      const bmp = await createImageBitmap(await res.blob());
+      const canvas = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height});
+      canvas.getContext('2d').drawImage(bmp, 0, 0);
+      const data = new Uint8Array(await (await new Promise(r => canvas.toBlob(r, 'image/png'))).arrayBuffer());
+      let base = (label || url.split('/').pop().split('.')[0]).replace(/[^\w -]/g, '').replace(/ +/g, '_');
+      while (used.has(base)) base += '_2';
+      used.add(base);
+      const name = new TextEncoder().encode(base + '.png');
+      const info = [[20,2],[0,2],[0,2],[0,2],[33,2],[crc(data),4],[data.length,4],[data.length,4],[name.length,2],[0,2]];
+      const head = le([0x04034b50,4], ...info);
+      dir.push(le([0x02014b50,4],[20,2], ...info, [0,2],[0,2],[0,2],[0,4],[offset,4]), name);
+      parts.push(head, name, data);
+      offset += head.length + name.length + data.length;
+    } catch (e) { failed.push(label); console.warn(label, e); }
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  const size = dir.reduce((s, x) => s + x.length, 0), n = used.size;
+  if (n) {
+    const end = le([0x06054b50,4],[0,2],[0,2],[n,2],[n,2],[size,4],[offset,4],[0,2]);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([...parts, ...dir, end], {type: 'application/zip'}));
+    a.download = 'nba_courts_2026-27.zip';
+    a.click();
+  }
+  box.textContent = `Done: ${n} saved, ${failed.length} failed`;
+})();
+</script>
+<script>
+document.getElementById('bm').href = 'javascript:' + encodeURIComponent(document.getElementById('src').textContent);
+</script>
